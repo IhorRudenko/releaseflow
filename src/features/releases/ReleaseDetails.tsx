@@ -1,11 +1,12 @@
 import { useCallback, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { Badge, ExternalLink, PlanBadge, ReadinessProgress } from '../../components/ReleaseWidgets';
+import { ExternalLink, PlanBadge, ReadinessProgress } from '../../components/ReleaseWidgets';
 import { CiRunDetails, SourceError, WorkerCard } from '../../components/Sources';
 import type { ObservedDeployment } from '../../services/demoWorker';
-import { ciWorkflowUrl, commitUrl, fetchCiRun, fetchTagCommit, releaseWorkflowUrl, tagUrl, type GitHubRun } from '../../services/github';
+import { ciWorkflowUrl, commitUrl, fetchCiRun, fetchTagCommit, tagUrl, type GitHubRun } from '../../services/github';
 import { useRequest, type RequestState } from '../../services/useRequest';
-import { checklistItems, completedChecks, formatPlannedDate, strategyLabels, type ChecklistKey, type ReleasePlan } from './releasePlan';
+import { ReleaseControls, type PendingChange } from './ReleaseControls';
+import { checklistItems, completedChecks, formatReleaseDate, type ChecklistKey, type ReleasePlan } from './releasePlan';
 
 type TagCi = { commit: string | null; run: GitHubRun | null; error?: string };
 
@@ -19,12 +20,13 @@ async function fetchTagCi(tag: string, signal: AbortSignal): Promise<TagCi> {
   }
 }
 
-export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDelete }: {
+export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDelete, onPendingChange }: {
   plan: ReleasePlan;
   worker: RequestState<ObservedDeployment>;
   revision: number;
   onChecklistChange: (id: string, key: ChecklistKey, checked: boolean) => string | null;
   onDelete: (id: string) => string | null;
+  onPendingChange: PendingChange;
 }) {
   const navigate = useNavigate();
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -48,11 +50,13 @@ export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDe
       <div className="page-heading">
         <div>
           <div className="flex flex-wrap items-center gap-3"><h1>{plan.gitTag}</h1><PlanBadge status={plan.planStatus} /></div>
-          <p>{plan.projectName} <span aria-hidden="true">·</span> Geplant für <time dateTime={plan.plannedAt}>{formatPlannedDate(plan.plannedAt)}</time></p>
+          <p>{plan.projectName} <span aria-hidden="true">·</span> Geplant für <time dateTime={plan.plannedTime?.instant ?? plan.plannedAt}>{formatReleaseDate(plan)}</time></p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button className="button button-delete" type="button" onClick={deletePlan}>Löschen</button>
-          <Link className="button button-primary" to={'/releases/' + encodeURIComponent(plan.id) + '/edit'}>Bearbeiten</Link>
+          <button className="button button-delete" type="button" disabled={plan.releasePending} onClick={deletePlan}>Löschen</button>
+          {plan.releasePending
+            ? <button className="button button-primary" type="button" disabled>Bearbeiten</button>
+            : <Link className="button button-primary" to={'/releases/' + encodeURIComponent(plan.id) + '/edit'}>Bearbeiten</Link>}
         </div>
       </div>
       {storageError && <p className="storage-notice" role="alert">{storageError}</p>}
@@ -69,7 +73,7 @@ export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDe
             <div className="checklist">
               {checklistItems.map(item => (
                 <label key={item.key} className="checklist-item">
-                  <input type="checkbox" checked={plan.checklist[item.key]} disabled={archive}
+                  <input type="checkbox" checked={plan.checklist[item.key]} disabled={archive || plan.releasePending}
                     onChange={event => setStorageError(onChecklistChange(plan.id, item.key, event.target.checked))} />
                   <span>{item.label}</span>
                 </label>
@@ -99,17 +103,8 @@ export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDe
           </section>
         </div>
         <div className="source-stack">
-          <section className="panel details-panel">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2>Deployment</h2><Badge>Geplant</Badge>
-            </div>
-            <dl className="fact-list">
-              <div><dt>Strategie</dt><dd>{strategyLabels[plan.strategy]}</dd></div>
-            </dl>
-            {plan.strategy === 'rolling' && <p className="section-description">Rolling ist als Simulation vorgesehen.</p>}
-            {plan.strategy === 'blue-green' && <p className="section-description">Blue-Green ist als Konzept vorgesehen.</p>}
-            <ExternalLink href={releaseWorkflowUrl}>Manueller Release-Workflow</ExternalLink>
-          </section>
+          <ReleaseControls plan={plan} commit={ciData?.commit ?? null} tagLoading={ci.kind === 'loading'}
+            revision={revision} onPendingChange={onPendingChange} />
           <WorkerCard request={worker} planned={{ tag: plan.gitTag, sha: ciData?.commit ?? null }} />
           <section className="panel source-panel" aria-label="GitHub CI zum Release">
             <div className="panel-heading">

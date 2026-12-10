@@ -23,6 +23,8 @@ export type ReleaseChecklist = Record<ChecklistKey, boolean>;
 export type DeploymentStrategy = keyof typeof strategyLabels;
 export type PlanStatus = keyof typeof planStatusLabels;
 
+type PlannedTime = { local: string; instant: string; timeZone: string };
+
 export type ReleaseFields = {
   projectName: string;
   version: string;
@@ -30,6 +32,7 @@ export type ReleaseFields = {
   description: string;
   changeNotes: string[];
   plannedAt: string;
+  plannedTime?: PlannedTime;
   strategy: DeploymentStrategy;
   rollbackGitTag?: string;
   rollbackCloudflareVersionId?: string;
@@ -39,6 +42,7 @@ export type ReleasePlan = ReleaseFields & {
   id: string;
   checklist: ReleaseChecklist;
   planStatus: PlanStatus;
+  releasePending?: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -70,6 +74,32 @@ export function isCalendarDate(value: string) {
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
+const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+export function resolvePlannedTime(date: string, local: string): PlannedTime | undefined {
+  if (!isCalendarDate(date) || !clockTime.test(local)) return undefined;
+  const instant = new Date(date + 'T' + local);
+  const [year, month, day] = date.split('-').map(Number);
+  const [hour, minute] = local.split(':').map(Number);
+  if (instant.getFullYear() !== year || instant.getMonth() + 1 !== month || instant.getDate() !== day ||
+      instant.getHours() !== hour || instant.getMinutes() !== minute) return undefined;
+  return { local, instant: instant.toISOString(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
+
+export function isPlannedTime(value: unknown): value is PlannedTime {
+  if (!value || typeof value !== 'object') return false;
+  const time = value as Partial<PlannedTime>;
+  if (typeof time.local !== 'string' || !clockTime.test(time.local) ||
+      typeof time.instant !== 'string' || !Number.isFinite(Date.parse(time.instant)) ||
+      new Date(time.instant).toISOString() !== time.instant || typeof time.timeZone !== 'string') return false;
+  try {
+    new Intl.DateTimeFormat('de-DE', { timeZone: time.timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function emptyChecklist(): ReleaseChecklist {
   return { developmentCompleted: false, codeReviewed: false, testsPassed: false, approved: false };
 }
@@ -91,4 +121,15 @@ const planDate = new Intl.DateTimeFormat('de-DE', {
 
 export function formatPlannedDate(value: string) {
   return planDate.format(new Date(value + 'T00:00:00Z'));
+}
+
+export function formatReleaseInstant(instant: string, timeZone?: string) {
+  return new Intl.DateTimeFormat('de-DE', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', timeZone, timeZoneName: 'shortOffset',
+  }).format(new Date(instant));
+}
+
+export function formatReleaseDate({ plannedAt, plannedTime }: ReleaseFields) {
+  return plannedTime ? formatReleaseInstant(plannedTime.instant, plannedTime.timeZone) : formatPlannedDate(plannedAt);
 }

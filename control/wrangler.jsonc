@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "releaseflow-control",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-10",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "DASHBOARD_ORIGIN": "https://ihorrudenko.github.io"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "RELEASE_JOBS", "class_name": "ReleaseCoordinator" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ReleaseCoordinator"] }
+  ]
+}

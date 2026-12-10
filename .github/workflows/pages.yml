@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Frontend prüfen und bauen
+    name: Frontend und Veröffentlichungsdienst prüfen
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,8 +27,15 @@ jobs:
         with:
           node-version: '24'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            control/package-lock.json
       - run: npm ci
       - run: npm run build
+      - run: npm ci --prefix control
+      - run: npm test --prefix control
+        env:
+          WRANGLER_SEND_METRICS: 'false'
       - name: GitHub-Pages-Artefakt hochladen
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

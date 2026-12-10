@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Link, NavLink, Route, Routes, useLocation, useParams } from 'react-router';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useParams } from 'react-router';
 import { ExternalLink } from '../components/ReleaseWidgets';
 import { Dashboard } from '../features/releases/Dashboard';
 import { ReleaseDetails } from '../features/releases/ReleaseDetails';
+import type { PendingChange } from '../features/releases/ReleaseControls';
 import { ReleaseForm } from '../features/releases/ReleaseForm';
-import { emptyChecklist, getPlanStatus, type ChecklistKey, type ReleaseFields, type ReleasePlan } from '../features/releases/releasePlan';
+import { defaultProjectName, emptyChecklist, getPlanStatus, type ChecklistKey, type ReleaseFields, type ReleasePlan } from '../features/releases/releasePlan';
 import { demoUrl, fetchDemoVersion, type ObservedDeployment } from '../services/demoWorker';
 import { ciWorkflowUrl, fetchCiRun, repositoryUrl } from '../services/github';
 import { useRequest, type RequestState } from '../services/useRequest';
@@ -48,21 +49,25 @@ type ReleaseRouteProps = {
   revision: number;
   onChecklistChange: (id: string, key: ChecklistKey, checked: boolean) => string | null;
   onDelete: (id: string) => string | null;
+  onPendingChange: PendingChange;
   edit?: boolean;
 };
 
-function ReleaseRoute({ plans, onSave, worker, revision, onChecklistChange, onDelete, edit }: ReleaseRouteProps) {
+function ReleaseRoute({ plans, onSave, worker, revision, onChecklistChange, onDelete, onPendingChange, edit }: ReleaseRouteProps) {
   const { id } = useParams();
   const plan = plans.find(item => item.id === id);
   if (!plan) return <MissingPage />;
+  if (edit && plan.releasePending) return <Navigate to={'/releases/' + encodeURIComponent(plan.id)} replace />;
   if (edit) return <ReleaseForm key={plan.id} plan={plan} onSave={onSave} />;
   return <ReleaseDetails key={plan.id + plan.gitTag} plan={plan} worker={worker} revision={revision}
-    onChecklistChange={onChecklistChange} onDelete={onDelete} />;
+    onChecklistChange={onChecklistChange} onDelete={onDelete} onPendingChange={onPendingChange} />;
 }
 
 function SkipLink({ content }: { content: RefObject<HTMLElement | null> }) {
   return <button className="skip-link" type="button" onClick={() => content.current?.focus()}>Zum Inhalt springen</button>;
 }
+
+const pendingMessage = 'Prüfe zuerst den Status der Veröffentlichung oder sage den Termin ab.';
 
 export function App() {
   const { plans, notice, updatePlans } = useReleaseStorage();
@@ -89,7 +94,9 @@ export function App() {
           ...fields, id: planId, checklist: emptyChecklist(), planStatus: 'draft', createdAt: updatedAt, updatedAt,
         }];
       }
-      if (!current.some(plan => plan.id === planId)) return 'Dieser Release-Plan wurde bereits gelöscht.';
+      const existing = current.find(plan => plan.id === planId);
+      if (!existing) return 'Dieser Release-Plan wurde bereits gelöscht.';
+      if (existing.releasePending) return pendingMessage;
       return current.map(plan => plan.id === planId ? { ...plan, ...fields, updatedAt } : plan);
     });
     return { id: planId, error };
@@ -99,6 +106,7 @@ export function App() {
     return updatePlans(current => {
       const existing = current.find(plan => plan.id === id);
       if (!existing || existing.planStatus === 'archived') return 'Dieser Release-Plan kann nicht aktualisiert werden.';
+      if (existing.releasePending) return pendingMessage;
       const checklist = { ...existing.checklist, [key]: checked };
       return current.map(plan => plan.id === id
         ? { ...plan, checklist, planStatus: getPlanStatus(checklist), updatedAt: new Date().toISOString() }
@@ -107,10 +115,25 @@ export function App() {
   }
 
   function deletePlan(id: string) {
-    return updatePlans(current => current.filter(plan => plan.id !== id));
+    return updatePlans(current => current.some(plan => plan.id === id && plan.releasePending)
+      ? pendingMessage : current.filter(plan => plan.id !== id));
   }
 
-  const releaseRouteProps = { plans, onSave: savePlan, worker, revision, onChecklistChange: changeChecklist, onDelete: deletePlan };
+  const changePending: PendingChange = useCallback((id, pending, activation) => updatePlans(current => {
+    const existing = current.find(plan => plan.id === id);
+    if (!existing) return 'Dieser Release-Plan wurde bereits gelöscht.';
+    if (activation && (existing.updatedAt !== activation.updatedAt || existing.planStatus !== 'ready' ||
+        existing.strategy !== 'big-bang' || existing.projectName !== defaultProjectName)) {
+      return 'Der Release-Plan hat sich geändert. Prüfe ihn vor der Veröffentlichung.';
+    }
+    if (Boolean(existing.releasePending) === pending) return current;
+    return current.map(plan => plan.id === id ? { ...plan, releasePending: pending || undefined } : plan);
+  }), [updatePlans]);
+
+  const releaseRouteProps = {
+    plans, onSave: savePlan, worker, revision, onChecklistChange: changeChecklist, onDelete: deletePlan,
+    onPendingChange: changePending,
+  };
 
   return (
     <div className="app-shell">

@@ -5,7 +5,7 @@ import { LatestCiCard, WorkerCard } from '../../components/Sources';
 import type { ObservedDeployment } from '../../services/demoWorker';
 import { fetchTagCommit, type GitHubRun } from '../../services/github';
 import { useRequest, type RequestState } from '../../services/useRequest';
-import { completedChecks, formatPlannedDate, strategyLabels, type ReleasePlan } from './releasePlan';
+import { completedChecks, formatReleaseDate, strategyLabels, type ReleasePlan } from './releasePlan';
 
 function Metric({ label, value, icon, variant }: { label: string; value: number | string; icon: string; variant: string }) {
   return (
@@ -36,6 +36,7 @@ export function Dashboard({ plans, ci, worker, revision }: {
     ? '—'
     : confirmedLive ? 1 : 0;
   const ordered = [...plans].sort((left, right) => left.plannedAt.localeCompare(right.plannedAt) ||
+    (left.plannedTime?.local ?? '').localeCompare(right.plannedTime?.local ?? '') ||
     left.createdAt.localeCompare(right.createdAt));
 
   return (
@@ -68,7 +69,7 @@ export function Dashboard({ plans, ci, worker, revision }: {
                   <Link className="plan-row" to={'/releases/' + encodeURIComponent(plan.id)}>
                     <div className="plan-identity"><strong>{plan.gitTag}</strong><span>{plan.projectName}</span></div>
                     <div className="plan-timing">
-                      <time dateTime={plan.plannedAt}>{formatPlannedDate(plan.plannedAt)}</time>
+                      <time dateTime={plan.plannedTime?.instant ?? plan.plannedAt}>{formatReleaseDate(plan)}</time>
                       <span>{strategyLabels[plan.strategy]}</span>
                     </div>
                     <div className="plan-readiness">

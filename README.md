@@ -4,11 +4,23 @@ ReleaseFlow ist ein Schulprojekt zur Planung und Nachverfolgung von Software-Rel
 
 ## Release planen
 
-1. Unter **Neuen Release erstellen** Projektname, Version, Termin, Strategie, Beschreibung und Änderungen erfassen.
-2. Den Plan speichern und in den Details die vier Punkte der **Release-Checkliste** bearbeiten. Sind alle Punkte erfüllt, erhält der Plan den Status **Bereit**.
-3. Den Git-Tag, den CI-Lauf für seinen Commit und die zuletzt ausgelieferte Demo-Version prüfen. **Status aktualisieren** ruft die Daten erneut ab.
+1. Unter **Neuen Release erstellen** Projektname, Version, Datum, Uhrzeit, Strategie und Beschreibung erfassen. Das Formular zeigt die Zeitzone für die gewählte Uhrzeit.
+2. Mit **Release speichern** den Plan speichern und in den Details alle vier Punkte der **Release-Checkliste** bestätigen. Der Status wechselt auf **Bereit**. Der Git-Tag muss im Demo-Repository auflösbar sein.
+3. Unter **Veröffentlichung** den **Freigabe-Code** eingeben und **Freischalten** wählen. **Zum Termin veröffentlichen** plant den Start der GitHub Actions für die gespeicherte Uhrzeit. Der Worker startet den Auftrag auch bei geschlossenem Browser. **Jetzt veröffentlichen** startet den Ablauf sofort und ersetzt einen vorgemerkten Termin desselben Plans.
+4. Den Status unter **Veröffentlichung** und im verlinkten GitHub-Lauf verfolgen. Der Tag muss weiterhin auf den bei der Freigabe ermittelten Commit zeigen. Nach Tests und Deployment prüft der Workflow die öffentliche Demo-Version. Einen vorgemerkten Termin kannst du mit **Termin absagen** aufheben.
 
-Die Pläne werden im `localStorage` der Website gespeichert. Das Dashboard liest öffentliche Informationen aus GitHub Actions und von der Versions-API des Workers. Der Zähler **Live bestätigt** prüft die beobachtete Version und den zugehörigen Git-Commit. [Demo-Repository](https://github.com/IhorRudenko/releaseflow-demo) · [Versions-API](https://releaseflow-demo.i-rudenko108.workers.dev/api/version)
+Die Pläne werden im `localStorage` der Website gespeichert. Das Speichern und Abhaken allein startet keinen GitHub-Lauf. Der Veröffentlichungsdienst speichert freigegebene Aufträge in Cloudflare. Der Zähler **Live bestätigt** prüft die beobachtete Version und den zugehörigen Git-Commit. [Demo-Repository](https://github.com/IhorRudenko/releaseflow-demo) · [Versions-API](https://releaseflow-demo.i-rudenko108.workers.dev/api/version)
+
+Die beiden Veröffentlichungsschaltflächen verwenden **Big Bang** für `releaseflow-demo`. GitHub Actions testet den Stand und stellt anschließend die Worker-Version für 100 % des Traffics bereit. Für den manuellen Start im Demo-Repository **Actions → Demo-Worker veröffentlichen → Run workflow** öffnen, den Branch `main`, den bestehenden Git-Tag und die Aktion `deploy-big-bang` wählen. [Release-Workflow](https://github.com/IhorRudenko/releaseflow-demo/actions/workflows/release.yml)
+
+## Veröffentlichungsdienst konfigurieren
+
+Der Worker `releaseflow-control` liegt in `control/` und verwendet SQLite-basierte Durable Objects mit Alarmen. Beide Werte im Cloudflare-Worker unter **Settings → Variables and Secrets** als **Secret** hinterlegen und bereitstellen.
+
+- `GITHUB_DISPATCH_TOKEN` ist ein Fine-grained Personal Access Token für `IhorRudenko/releaseflow-demo` mit **Actions → Read and write**. [Berechtigung für Workflow-Aufrufe](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+- `RELEASE_ACCESS_KEY` ist ein eigener zufälliger Freigabe-Code, etwa 32 Zeichen ohne Leerzeichen. Das Dashboard verwendet ihn für die aktuelle Detailansicht.
+
+`GET /health` meldet, ob beide Werte gesetzt sind. Den Worker mit `npm ci` in `control/` installieren, mit `npm test` prüfen und bei Änderungen mit `npm run deploy` bereitstellen. [Durable Object Alarms](https://developers.cloudflare.com/durable-objects/api/alarms/) · [Worker-Secrets](https://developers.cloudflare.com/workers/configuration/secrets/#via-the-dashboard)
 
 ## Lokal starten
 

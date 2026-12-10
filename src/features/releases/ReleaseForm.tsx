@@ -2,11 +2,13 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import {
   defaultProjectName,
+  formatReleaseInstant,
   isCalendarDate,
   isCloudflareVersionId,
   isDeploymentStrategy,
   isReleaseTag,
   isReleaseVersion,
+  resolvePlannedTime,
   strategyLabels,
   type ReleaseFields,
   type ReleasePlan,
@@ -42,6 +44,12 @@ export function ReleaseForm({ plan, onSave }: {
   );
   const [errors, setErrors] = useState<Errors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [date, setDate] = useState(plan?.plannedAt ?? '');
+  const [time, setTime] = useState(plan?.plannedTime?.local ?? '');
+  const plannedTime = date === plan?.plannedAt && time === plan.plannedTime?.local
+    ? plan.plannedTime
+    : resolvePlannedTime(date, time);
+  const timeZone = plannedTime?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const gitTag = manualTag ?? (version.trim() ? 'v' + version.trim() : '');
   const returnPath = plan ? '/releases/' + encodeURIComponent(plan.id) : '/';
 
@@ -64,6 +72,7 @@ export function ReleaseForm({ plan, onSave }: {
     if (!isReleaseVersion(releaseVersion)) nextErrors.version = 'Verwende eine Versionsnummer im Format 1.2.0.';
     if (!isReleaseTag(tag) || tag !== 'v' + releaseVersion) nextErrors.gitTag = 'Gib den passenden Git-Tag ein, zum Beispiel v1.2.0.';
     if (!isCalendarDate(plannedAt)) nextErrors.plannedAt = 'Wähle ein gültiges Datum.';
+    if (value('plannedTime') && !plannedTime) nextErrors.plannedTime = 'Wähle eine Uhrzeit, die an diesem Datum in deiner Zeitzone existiert.';
     if (!isDeploymentStrategy(strategy)) nextErrors.strategy = 'Wähle eine Deployment-Strategie.';
     if (!description) nextErrors.description = 'Beschreibe kurz, was in diesem Release geplant ist.';
     if (rollbackGitTag && !isReleaseTag(rollbackGitTag)) nextErrors.rollbackGitTag = 'Verwende einen Git-Tag im Format v1.1.0.';
@@ -87,6 +96,7 @@ export function ReleaseForm({ plan, onSave }: {
       description,
       changeNotes: value('changeNotes').split(/\r?\n/).map(note => note.trim()).filter(Boolean),
       plannedAt,
+      plannedTime,
       strategy,
       rollbackGitTag: rollbackGitTag || undefined,
       rollbackCloudflareVersionId: rollbackCloudflareVersionId || undefined,
@@ -120,7 +130,16 @@ export function ReleaseForm({ plan, onSave }: {
                 {...fieldState('projectName')} />
             </Field>
             <Field name="plannedAt" label="Geplantes Datum" required error={errors.plannedAt}>
-              <input id="plannedAt" name="plannedAt" type="date" required defaultValue={plan?.plannedAt} {...fieldState('plannedAt')} />
+              <input id="plannedAt" name="plannedAt" type="date" required value={date}
+                onChange={event => setDate(event.target.value)} {...fieldState('plannedAt')} />
+            </Field>
+            <Field name="plannedTime" label="Geplante Uhrzeit" error={errors.plannedTime}>
+              <input id="plannedTime" name="plannedTime" type="time" value={time} onChange={event => setTime(event.target.value)}
+                {...fieldState('plannedTime')}
+                aria-describedby={errors.plannedTime ? 'plannedTime-hint plannedTime-error' : 'plannedTime-hint'} />
+              <p id="plannedTime-hint" className="field-hint">
+                {plannedTime ? formatReleaseInstant(plannedTime.instant, timeZone) + ' · ' + timeZone : 'Zeitzone ' + timeZone}
+              </p>
             </Field>
             <Field name="version" label="Version" required error={errors.version}>
               <input id="version" name="version" required placeholder="1.2.0" value={version}

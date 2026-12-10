@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   checklistItems,
   getPlanStatus,
   isCalendarDate,
   isCloudflareVersionId,
   isDeploymentStrategy,
+  isPlannedTime,
   isReleaseTag,
   isReleaseVersion,
   type ReleasePlan,
@@ -28,6 +29,8 @@ function isStoredPlan(value: unknown): value is ReleasePlan {
     typeof plan.description === 'string' &&
     Array.isArray(plan.changeNotes) && plan.changeNotes.every(note => typeof note === 'string') &&
     typeof plan.plannedAt === 'string' && isCalendarDate(plan.plannedAt) &&
+    (plan.plannedTime === undefined || isPlannedTime(plan.plannedTime)) &&
+    (plan.releasePending === undefined || typeof plan.releasePending === 'boolean') &&
     typeof plan.strategy === 'string' && isDeploymentStrategy(plan.strategy) &&
     typeof plan.checklist === 'object' && plan.checklist !== null &&
     checklistItems.every(({ key }) => typeof plan.checklist?.[key] === 'boolean') &&
@@ -83,11 +86,12 @@ export function useReleaseStorage() {
     return () => window.removeEventListener('storage', sync);
   }, []);
 
-  function updatePlans(change: (current: ReleasePlan[]) => ReleasePlan[] | string): string | null {
+  const updatePlans = useCallback((change: (current: ReleasePlan[]) => ReleasePlan[] | string): string | null => {
     const current = readPlans();
     if (!current.readable) return 'Der Browser hat den Zugriff auf den lokalen Speicher gesperrt.';
     const next = change(current.plans);
     if (typeof next === 'string') return next;
+    if (next === current.plans) return null;
 
     try {
       window.localStorage.setItem(storageKey, JSON.stringify(next));
@@ -96,7 +100,7 @@ export function useReleaseStorage() {
     }
     setSnapshot({ plans: next, readable: true, notice: null });
     return null;
-  }
+  }, []);
 
   return { plans: snapshot.plans, notice: snapshot.notice, updatePlans };
 }
