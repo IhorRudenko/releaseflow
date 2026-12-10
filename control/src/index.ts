@@ -4,7 +4,7 @@ import type { ReleaseJob, ReleaseJobState, ReleaseRequest } from '../../src/serv
 import { DispatchRejected, dispatchRelease, fetchRunResult, findReleaseRun } from './githubDispatch.ts';
 
 type Env = {
-  DASHBOARD_ORIGIN: string;
+  DASHBOARD_ORIGIN?: string;
   RELEASE_JOBS: DurableObjectNamespace<ReleaseCoordinator>;
   RELEASE_ACCESS_KEY?: string;
   GITHUB_DISPATCH_TOKEN?: string;
@@ -12,6 +12,7 @@ type Env = {
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const pathPattern = /^\/v1\/releases\/([^/]+)$/;
+const defaultDashboardOrigin = 'https://ihorrudenko.github.io';
 const accessKey = /^[\x21-\x7e]{24,128}$/;
 const sha = /^[0-9a-f]{40}$/;
 const checkAfter = 20_000;
@@ -48,7 +49,9 @@ export default {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin');
     const cors = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' });
-    if (origin && origin === env.DASHBOARD_ORIGIN) cors.set('Access-Control-Allow-Origin', origin);
+    if (origin && origin === (env.DASHBOARD_ORIGIN ?? defaultDashboardOrigin)) {
+      cors.set('Access-Control-Allow-Origin', origin);
+    }
 
     async function route(): Promise<Response> {
       if (origin && !cors.has('Access-Control-Allow-Origin')) return problem('Diese Herkunft ist nicht zugelassen.', 403);

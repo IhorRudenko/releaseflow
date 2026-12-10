@@ -41,13 +41,14 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
   const knownJob = useRef<ReleaseJob | null>(null);
   const scheduledForLater = job?.state === 'scheduled' && job.mode === 'scheduled';
   const available = service.kind === 'ready' && service.data;
-  const automated = plan.strategy === 'big-bang' && plan.projectName === defaultProjectName;
+  const demoProject = plan.projectName === defaultProjectName;
+  const automated = plan.strategy === 'big-bang' && demoProject;
   const readyToDeploy = automated && plan.planStatus === 'ready' && Boolean(commit);
   const active = job ? blocksPlanChanges(job) : false;
   const waitingForStatus = needsRefresh || Boolean(plan.releasePending && !active);
   const allowed = available && readyToDeploy && Boolean(code) && !busy && !waitingForStatus;
-  const canSchedule = allowed && !active && Boolean(plan.plannedTime) &&
-    Date.parse(plan.plannedTime!.instant) > Date.now();
+  const futureTime = plan.plannedTime !== undefined && Date.parse(plan.plannedTime.instant) > Date.now();
+  const canSchedule = allowed && !active && futureTime;
   const canRelease = allowed && (!active || scheduledForLater);
   const zone = plan.plannedTime?.timeZone;
 
@@ -164,6 +165,15 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
           {job.state === 'scheduled' && job.mode === 'now' ? 'Start vorgemerkt' : stateLabels[job.state]}
         </Badge></span>}
       </div>
+      <div className="release-actions">
+        <button className="button button-primary" type="button" disabled={!canRelease} onClick={() => void start('now')}>
+          Jetzt veröffentlichen
+        </button>
+        <button className="button button-secondary" type="button" disabled={!canSchedule} onClick={() => void start('scheduled')}>
+          Zum Termin veröffentlichen
+        </button>
+        <ExternalLink href={releaseWorkflowUrl} className="button button-secondary">Manuell in GitHub öffnen</ExternalLink>
+      </div>
       <dl className="fact-list">
         <div><dt>Strategie</dt><dd>{strategyLabels[plan.strategy]}</dd></div>
         {job && <div><dt>{job.mode === 'scheduled' ? 'Geplanter Start' : 'Angeforderter Start'}</dt>
@@ -173,7 +183,9 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
       {job?.message && <p className="section-description" role="status">{job.message}</p>}
       {job?.runId && <ExternalLink href={repositoryUrl + '/actions/runs/' + job.runId}>GitHub-Lauf öffnen</ExternalLink>}
       {!automated && !plan.releasePending && <p className="section-description">
-        Die Veröffentlichung aus ReleaseFlow ist für {defaultProjectName} mit Big Bang verfügbar.
+        {demoProject
+          ? 'Wähle unter Bearbeiten die Strategie Big Bang, um aus ReleaseFlow zu veröffentlichen.'
+          : 'Für eine Veröffentlichung aus ReleaseFlow wähle unter Bearbeiten das Projekt ' + defaultProjectName + ' und die Strategie Big Bang.'}
       </p>}
       {plan.strategy === 'rolling' && <p className="section-description">Rolling ist als Simulation vorgesehen.</p>}
       {plan.strategy === 'blue-green' && <p className="section-description">Blue-Green ist als Konzept vorgesehen.</p>}
@@ -182,7 +194,10 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
           {service.kind === 'loading' && <p className="section-description" role="status">Veröffentlichungsdienst wird geprüft …</p>}
           {service.kind === 'error' && <p className="section-description" role="status">{service.message}</p>}
           {service.kind === 'ready' && !service.data &&
-            <p className="section-description" role="status">Richte in Cloudflare den Veröffentlichungsdienst jetzt ein, um Releases aus ReleaseFlow zu starten.</p>}
+            <p className="section-description" role="status">
+              Prüfe im Cloudflare-Worker releaseflow-control die Secrets GITHUB_DISPATCH_TOKEN und RELEASE_ACCESS_KEY.
+              Der Freigabe-Code benötigt 24 bis 128 Zeichen ohne Leerzeichen.
+            </p>}
           {available && !code && <form className="release-access" onSubmit={unlock}>
             <div className="field">
               <label htmlFor="release-access-key">Freigabe-Code</label>
@@ -191,19 +206,13 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
             </div>
             <button type="submit" className="button button-secondary" disabled={busy}>Freischalten</button>
           </form>}
-          {automated && <div className="release-actions">
-            <button className="button button-primary" type="button" disabled={!canSchedule} onClick={() => void start('scheduled')}>
-              Zum Termin veröffentlichen
-            </button>
-            <button className="button button-secondary" type="button" disabled={!canRelease} onClick={() => void start('now')}>
-              Jetzt veröffentlichen
-            </button>
-          </div>}
           {available && automated && !active && (
             <p className="section-description">
-              {plan.planStatus !== 'ready' ? 'Vervollständige zuerst die Release-Checkliste.'
+              {plan.planStatus === 'archived' ? 'Dieser Release-Plan ist archiviert.'
+                : plan.planStatus !== 'ready' ? 'Vervollständige zuerst die Release-Checkliste.'
                 : !commit ? (tagLoading ? 'Git-Tag wird geprüft …' : 'Für den Start muss der Git-Tag im Demo-Repository verfügbar sein.')
-                  : !plan.plannedTime || Date.parse(plan.plannedTime.instant) <= Date.now()
+                  : !code ? 'Gib den Freigabe-Code ein und wähle Freischalten.'
+                  : !futureTime
                     ? 'Für einen Termin speichere ein zukünftiges Datum mit Uhrzeit. Der sofortige Start ist unabhängig vom Termin.'
                     : 'Zum Termin startet GitHub Actions. Anschließend laufen Tests und Deployment.'}
             </p>
@@ -225,7 +234,6 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
           {error && <p className="field-error" role="alert">{error}</p>}
         </>
       )}
-      <ExternalLink href={releaseWorkflowUrl}>Manueller Release-Workflow</ExternalLink>
     </section>
   );
 }

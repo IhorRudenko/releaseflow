@@ -7,7 +7,7 @@ import type { PendingChange } from '../features/releases/ReleaseControls';
 import { ReleaseForm } from '../features/releases/ReleaseForm';
 import { defaultProjectName, emptyChecklist, getPlanStatus, type ChecklistKey, type ReleaseFields, type ReleasePlan } from '../features/releases/releasePlan';
 import { demoUrl, fetchDemoVersion, type ObservedDeployment } from '../services/demoWorker';
-import { ciWorkflowUrl, fetchCiRun, repositoryUrl } from '../services/github';
+import { ciWorkflowUrl, fetchCiRun, releaseWorkflowUrl, repositoryUrl } from '../services/github';
 import { useRequest, type RequestState } from '../services/useRequest';
 import { useReleaseStorage } from '../storage/releaseStorage';
 
@@ -25,7 +25,8 @@ function Sidebar() {
       <div className="sidebar-resources" aria-label="Demo-Projekt">
         <p>Demo-Projekt</p>
         <ExternalLink href={repositoryUrl}>GitHub</ExternalLink>
-        <ExternalLink href={ciWorkflowUrl}>Workflow</ExternalLink>
+        <ExternalLink href={ciWorkflowUrl}>CI-Workflow</ExternalLink>
+        <ExternalLink href={releaseWorkflowUrl}>Release-Workflow</ExternalLink>
         <ExternalLink href={demoUrl}>Demo-App</ExternalLink>
       </div>
     </aside>

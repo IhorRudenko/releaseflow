@@ -46,7 +46,6 @@ const worker = new Miniflare({
         modules: { 'index.js': { type: 'esm', contents: readFileSync('dist/index.js', 'utf8') } },
       },
       env: {
-        DASHBOARD_ORIGIN: { type: 'text', value: origin },
         RELEASE_ACCESS_KEY: { type: 'text', value: code },
         GITHUB_DISPATCH_TOKEN: { type: 'text', value: 'local-test-github-token' },
         RELEASE_JOBS: { type: 'durable-object', worker: 'releaseflow-test', exportName: 'ReleaseCoordinator' },
@@ -94,7 +93,7 @@ async function until(get, match, timeout = 8_000) {
 
 const seen = requestId => dispatches.filter(({ body }) => body.inputs.request_id === requestId);
 
-test('protects the state and rejects incomplete or expired release plans', async () => {
+test('allows the production dashboard by default and rejects unauthorized or invalid plans', async () => {
   const planId = randomUUID();
   const preflight = await worker.dispatchFetch(endpoint(planId), { method: 'OPTIONS', headers: { Origin: origin } });
   assert.equal(preflight.status, 204);

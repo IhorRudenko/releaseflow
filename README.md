@@ -6,12 +6,12 @@ ReleaseFlow ist ein Schulprojekt zur Planung und Nachverfolgung von Software-Rel
 
 1. Unter **Neuen Release erstellen** Projektname, Version, Datum, Uhrzeit, Strategie und Beschreibung erfassen. Das Formular zeigt die Zeitzone für die gewählte Uhrzeit.
 2. Mit **Release speichern** den Plan speichern und in den Details alle vier Punkte der **Release-Checkliste** bestätigen. Der Status wechselt auf **Bereit**. Der Git-Tag muss im Demo-Repository auflösbar sein.
-3. Unter **Veröffentlichung** den **Freigabe-Code** eingeben und **Freischalten** wählen. **Zum Termin veröffentlichen** plant den Start der GitHub Actions für die gespeicherte Uhrzeit. Der Worker startet den Auftrag auch bei geschlossenem Browser. **Jetzt veröffentlichen** startet den Ablauf sofort und ersetzt einen vorgemerkten Termin desselben Plans.
+3. Unter **Veröffentlichung** oberhalb der Checkliste den **Freigabe-Code** eingeben und **Freischalten** wählen. **Zum Termin veröffentlichen** plant den Start der GitHub Actions für die gespeicherte Uhrzeit. Der Worker startet den Auftrag auch bei geschlossenem Browser. **Jetzt veröffentlichen** startet den Ablauf sofort und ersetzt einen vorgemerkten Termin desselben Plans.
 4. Den Status unter **Veröffentlichung** und im verlinkten GitHub-Lauf verfolgen. Der Tag muss weiterhin auf den bei der Freigabe ermittelten Commit zeigen. Nach Tests und Deployment prüft der Workflow die öffentliche Demo-Version. Einen vorgemerkten Termin kannst du mit **Termin absagen** aufheben.
 
 Die Pläne werden im `localStorage` der Website gespeichert. Das Speichern und Abhaken allein startet keinen GitHub-Lauf. Der Veröffentlichungsdienst speichert freigegebene Aufträge in Cloudflare. Der Zähler **Live bestätigt** prüft die beobachtete Version und den zugehörigen Git-Commit. [Demo-Repository](https://github.com/IhorRudenko/releaseflow-demo) · [Versions-API](https://releaseflow-demo.i-rudenko108.workers.dev/api/version)
 
-Die beiden Veröffentlichungsschaltflächen verwenden **Big Bang** für `releaseflow-demo`. GitHub Actions testet den Stand und stellt anschließend die Worker-Version für 100 % des Traffics bereit. Für den manuellen Start im Demo-Repository **Actions → Demo-Worker veröffentlichen → Run workflow** öffnen, den Branch `main`, den bestehenden Git-Tag und die Aktion `deploy-big-bang` wählen. [Release-Workflow](https://github.com/IhorRudenko/releaseflow-demo/actions/workflows/release.yml)
+Die beiden Veröffentlichungsschaltflächen verwenden **Big Bang** für `releaseflow-demo`. GitHub Actions testet den Stand und stellt anschließend die Worker-Version für 100 % des Traffics bereit. **Manuell in GitHub öffnen** führt zum Release-Workflow. Mit Schreibzugriff auf das Demo-Repository unter **Run workflow** den Branch `main`, den bestehenden Git-Tag und die Aktion `deploy-big-bang` wählen. [Release-Workflow](https://github.com/IhorRudenko/releaseflow-demo/actions/workflows/release.yml)
 
 ## Veröffentlichungsdienst konfigurieren
 

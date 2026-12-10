@@ -60,6 +60,8 @@ export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDe
         </div>
       </div>
       {storageError && <p className="storage-notice" role="alert">{storageError}</p>}
+      <ReleaseControls plan={plan} commit={ciData?.commit ?? null} tagLoading={ci.kind === 'loading'}
+        revision={revision} onPendingChange={onPendingChange} />
       <div className="detail-layout">
         <div className="source-stack">
           <section className="panel details-panel">
@@ -103,8 +105,6 @@ export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDe
           </section>
         </div>
         <div className="source-stack">
-          <ReleaseControls plan={plan} commit={ciData?.commit ?? null} tagLoading={ci.kind === 'loading'}
-            revision={revision} onPendingChange={onPendingChange} />
           <WorkerCard request={worker} planned={{ tag: plan.gitTag, sha: ciData?.commit ?? null }} />
           <section className="panel source-panel" aria-label="GitHub CI zum Release">
             <div className="panel-heading">

@@ -354,7 +354,7 @@ code { font-family: "Cascadia Mono", Consolas, monospace; font-size: .88em; over
 
 .details-panel { padding: 1.15rem; }
 .details-panel h3 { margin: .85rem 0 .3rem; font-size: .92rem; font-weight: 710; }
-.release-controls { display: grid; align-content: start; gap: .75rem; }
+.release-controls { display: grid; align-content: start; gap: .75rem; margin-bottom: 1rem; }
 .release-controls :is(.fact-list, .section-description) { margin: 0; }
 .release-controls > .external-link { justify-self: start; }
 .release-actions, .release-access {
@@ -364,6 +364,7 @@ code { font-family: "Cascadia Mono", Consolas, monospace; font-size: .88em; over
   gap: .55rem;
 }
 .release-access .field { flex: 1 1 11rem; }
+.release-access { max-width: 32rem; }
 .release-access .button { min-height: 42px; }
 .section-description { margin: .42rem 0 .75rem; color: var(--muted); font-size: .86rem; }
 .description { margin: .65rem 0 0; font-size: .91rem; line-height: 1.59; white-space: pre-wrap; overflow-wrap: anywhere; }
