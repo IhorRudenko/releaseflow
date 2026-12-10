@@ -8,6 +8,7 @@ import { ReleaseForm } from '../features/releases/ReleaseForm';
 import { defaultProjectName, emptyChecklist, getPlanStatus, type ChecklistKey, type ReleaseFields, type ReleasePlan } from '../features/releases/releasePlan';
 import { demoUrl, fetchDemoVersion, type ObservedDeployment } from '../services/demoWorker';
 import { ciWorkflowUrl, fetchCiRun, releaseWorkflowUrl, repositoryUrl } from '../services/github';
+import { isAutomatedStrategy } from '../services/releaseProtocol';
 import { useRequest, type RequestState } from '../services/useRequest';
 import { useReleaseStorage } from '../storage/releaseStorage';
 
@@ -126,7 +127,7 @@ export function App() {
     const existing = current.find(plan => plan.id === id);
     if (!existing) return 'Dieser Release-Plan wurde bereits gelöscht.';
     if (activation && (existing.updatedAt !== activation.updatedAt || existing.planStatus !== 'ready' ||
-        existing.strategy !== 'big-bang' || existing.projectName !== defaultProjectName)) {
+        !isAutomatedStrategy(existing.strategy) || existing.projectName !== defaultProjectName)) {
       return 'Der Release-Plan hat sich geändert. Prüfe ihn vor der Veröffentlichung.';
     }
     if (Boolean(existing.releasePending) === pending) return current;

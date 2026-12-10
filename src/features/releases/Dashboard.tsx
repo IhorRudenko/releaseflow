@@ -48,7 +48,7 @@ export function Dashboard({ plans, ci, worker, revision }: {
       <div className="metrics" aria-label="Release-Status">
         <Metric label="Entwürfe" value={plans.filter(plan => plan.planStatus === 'draft').length} icon="≡" variant="draft" />
         <Metric label="Bereit" value={plans.filter(plan => plan.planStatus === 'ready').length} icon="✓" variant="ready" />
-        <Metric label="Live bestätigt" value={liveCount} icon="◉" variant="live" />
+        <Metric label="Live beobachtet" value={liveCount} icon="◉" variant="live" />
       </div>
       <div className="dashboard-layout">
         <section className="panel plans-panel" aria-label="Release-Pläne">

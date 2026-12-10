@@ -153,8 +153,8 @@ export function ReleaseForm({ plan, onSave }: {
               <select id="strategy" name="strategy" required defaultValue={plan?.strategy ?? 'big-bang'} {...fieldState('strategy')}>
                 <option value="big-bang">{strategyLabels['big-bang']}</option>
                 <option value="canary">{strategyLabels.canary}</option>
-                <option value="blue-green">{strategyLabels['blue-green']} (Konzept)</option>
-                <option value="rolling">{strategyLabels.rolling} (Simulation geplant)</option>
+                <option value="blue-green">{strategyLabels['blue-green']} (Vorschau und Umschaltung)</option>
+                <option value="rolling">{strategyLabels.rolling} (nur Planung)</option>
               </select>
             </Field>
           </div>

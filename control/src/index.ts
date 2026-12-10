@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { checklistItems, isReleaseTag } from '../../src/features/releases/releasePlan.ts';
-import type { ReleaseJob, ReleaseJobState, ReleaseRequest } from '../../src/services/releaseProtocol.ts';
+import { isAutomatedStrategy, type ReleaseJob, type ReleaseJobState, type ReleaseRequest } from '../../src/services/releaseProtocol.ts';
 import { DispatchRejected, dispatchRelease, fetchRunProgress, findReleaseRun } from './githubDispatch.ts';
 
 type Env = {
@@ -15,7 +15,7 @@ const pathPattern = /^\/v1\/releases\/([^/]+)$/;
 const defaultDashboardOrigin = 'https://ihorrudenko.github.io';
 const accessKey = /^[\x21-\x7e]{24,128}$/;
 const sha = /^[0-9a-f]{40}$/;
-const progressInterval = 5_000;
+const progressInterval = 3_000;
 const checkAfter = 20_000;
 const confirmWithin = 150_000;
 const jobKey = 'release';
@@ -104,7 +104,7 @@ async function readRelease(request: Request): Promise<ReleaseRequest | null> {
   if (!value || typeof value.id !== 'string' || !uuid.test(value.id) ||
       typeof value.tag !== 'string' || value.tag.length > 64 || !isReleaseTag(value.tag) ||
       typeof value.commit !== 'string' || !sha.test(value.commit) ||
-      (value.mode !== 'now' && value.mode !== 'scheduled') || value.strategy !== 'big-bang' ||
+      (value.mode !== 'now' && value.mode !== 'scheduled') || !isAutomatedStrategy(value.strategy) ||
       !checklistItems.every(({ key }) => value.checklist?.[key] === true)) return null;
   if (value.mode === 'scheduled' && (typeof value.scheduledAt !== 'string' ||
       !Number.isFinite(Date.parse(value.scheduledAt)) ||
@@ -154,7 +154,7 @@ export class ReleaseCoordinator extends DurableObject<Env> {
       const due = input.mode === 'scheduled' ? Date.parse(input.scheduledAt!) : now;
       if (input.mode === 'scheduled' && due <= now) return { error: 'Der Veröffentlichungszeitpunkt liegt in der Vergangenheit.' };
       const job: ReleaseJob = {
-        id: input.id, tag: input.tag, commit: input.commit, mode: input.mode,
+        id: input.id, tag: input.tag, commit: input.commit, mode: input.mode, strategy: input.strategy,
         runAt: new Date(due).toISOString(), state: 'scheduled', updatedAt: new Date(now).toISOString(),
       };
       await storage.put({ [jobKey]: job, [receipt]: true });
@@ -193,7 +193,7 @@ export class ReleaseCoordinator extends DurableObject<Env> {
   }
 
   private async transition(from: ReleaseJob, state: ReleaseJobState,
-    changes: Partial<Pick<ReleaseJob, 'runId' | 'startedAt' | 'phase' | 'message'>> = {}, delay?: number) {
+    changes: Partial<Pick<ReleaseJob, 'runId' | 'startedAt' | 'phase' | 'phaseStartedAt' | 'checkedAt' | 'traffic' | 'message'>> = {}, delay?: number) {
     return this.ctx.storage.transaction(async storage => {
       const current = await storage.get<ReleaseJob>(jobKey);
       if (current?.id !== from.id || current.state !== from.state || current.updatedAt !== from.updatedAt) return null;
@@ -261,14 +261,16 @@ export class ReleaseCoordinator extends DurableObject<Env> {
       return;
     }
     if (job.runId) {
-      const progress = await fetchRunProgress(token, job.runId).catch(() => null);
+      const progress = await fetchRunProgress(token, job).catch(() => null);
       if (!progress) return;
       const phase = progress.phase ?? job.phase;
+      const phaseStartedAt = progress.phaseStartedAt ?? (phase === job.phase ? job.phaseStartedAt : undefined);
+      const changes = { phase, phaseStartedAt, checkedAt: new Date().toISOString(), traffic: progress.traffic };
       if (progress.state === 'running') {
-        if (phase !== job.phase) await this.transition(job, 'running', { phase }, runningCheckDelay(job));
+        await this.transition(job, 'running', changes, runningCheckDelay(job));
         return;
       }
-      await this.transition(job, progress.state, { phase, message: progress.message });
+      await this.transition(job, progress.state, { ...changes, message: progress.message });
     }
   }
 }

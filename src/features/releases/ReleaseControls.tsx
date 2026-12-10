@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Badge, ExternalLink } from '../../components/ReleaseWidgets';
 import { releaseWorkflowUrl } from '../../services/github';
 import { fetchReleaseControl, ReleaseControlError, requestReleaseJob } from '../../services/releaseControl';
-import { blocksPlanChanges, type ReleaseJob, type ReleaseMode } from '../../services/releaseProtocol';
+import { blocksPlanChanges, isAutomatedStrategy, type ReleaseJob, type ReleaseMode } from '../../services/releaseProtocol';
 import { useRequest } from '../../services/useRequest';
-import { ReleaseProgress, type ReleaseActivity } from './ReleaseProgress';
+import { ReleaseProgress, strategyDetails, type ReleaseActivity } from './ReleaseProgress';
 import { defaultProjectName, formatReleaseInstant, strategyLabels, type ReleasePlan } from './releasePlan';
 
 export type PendingChange = (id: string, pending: boolean, activation?: ReleasePlan) => string | null;
+
+function temporary(failure: unknown) {
+  return failure instanceof ReleaseControlError && (failure.status === 0 || failure.status >= 500);
+}
 
 export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingChange, onPublished, liveConfirmed }: {
   plan: ReleasePlan;
@@ -22,16 +26,21 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
   const [enteredCode, setEnteredCode] = useState('');
   const [code, setCode] = useState('');
   const [job, setJob] = useState<ReleaseJob | null>(null);
-  const [activity, setActivity] = useState<ReleaseActivity | null>(null);
+  const [request, setRequest] = useState<{ activity: ReleaseActivity; startedAt: number } | null>(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lastChecked, setLastChecked] = useState<number | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [review, setReview] = useState<ReleaseMode | null>(null);
+  const reviewDialog = useRef<HTMLDialogElement>(null);
   const working = useRef(false);
   const knownJob = useRef<ReleaseJob | null>(null);
-  const busy = activity !== null;
+  const activity = request?.activity ?? null;
+  const busy = request !== null;
   const scheduledForLater = job?.state === 'scheduled' && job.mode === 'scheduled';
   const available = service.kind === 'ready' && service.data;
   const demoProject = plan.projectName === defaultProjectName;
-  const automated = plan.strategy === 'big-bang' && demoProject;
+  const automated = isAutomatedStrategy(plan.strategy) && demoProject;
   const readyToDeploy = automated && plan.planStatus === 'ready' && Boolean(commit);
   const active = job ? blocksPlanChanges(job) : false;
   const waitingForStatus = needsRefresh || Boolean(plan.releasePending && !active);
@@ -40,17 +49,22 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
   const canSchedule = allowed && !active && futureTime;
   const canRelease = allowed && (!active || scheduledForLater);
   const zone = plan.plannedTime?.timeZone;
-  const actionHint = plan.planStatus === 'archived' ? 'Dieser Release-Plan ist archiviert.'
-    : plan.planStatus !== 'ready' ? 'Vervollständige zuerst die Release-Checkliste.'
-      : !commit ? (tagLoading ? 'Git-Tag wird geprüft …' : 'Für den Start muss der Git-Tag im Demo-Repository verfügbar sein.')
-        : code && !futureTime ? 'Für eine Veröffentlichung zum Termin speichere ein zukünftiges Datum mit Uhrzeit.'
-          : null;
+  const actionHint = !demoProject ? 'Wähle unter Bearbeiten das Projekt ' + defaultProjectName + '.'
+    : !automated ? 'Wähle unter Bearbeiten eine unterstützte Strategie für den Start.'
+      : plan.planStatus === 'archived' ? 'Dieser Release-Plan ist archiviert.'
+        : plan.planStatus !== 'ready' ? 'Vervollständige die Release-Checkliste.'
+          : !commit ? (tagLoading ? 'Die Version wird in GitHub gesucht …' : 'GitHub muss die Version im Demo-Repository finden können.')
+            : !code ? 'Gib den Freigabe-Code ein, um die Startaktionen zu öffnen.'
+              : !futureTime ? 'Für einen automatischen Start speichere unter Bearbeiten einen zukünftigen Termin mit Uhrzeit.'
+                : null;
 
   const applyJob = useCallback((next: ReleaseJob | null) => {
     const previous = knownJob.current;
     knownJob.current = next;
     setJob(next);
+    setLastChecked(Date.now());
     setNeedsRefresh(false);
+    setRetry(0);
     setError(onPendingChange(plan.id, next !== null && blocksPlanChanges(next)));
     if (next?.state === 'succeeded' && (previous?.id !== next.id || previous.state !== 'succeeded')) onPublished();
   }, [plan.id, onPendingChange, onPublished]);
@@ -61,32 +75,48 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
   }, []);
 
   useEffect(() => {
-    if (!code || busy || needsRefresh || !job ||
-        job.state === 'unconfirmed' || !blocksPlanChanges(job)) return;
+    if (!code || busy || (!retry && (needsRefresh || !job ||
+        job.state === 'unconfirmed' || !blocksPlanChanges(job)))) return;
     const controller = new AbortController();
-    const delay = scheduledForLater ? Math.min(60_000, Math.max(4_000, Date.parse(job.runAt) - Date.now())) : 4_000;
-    const timer = window.setTimeout(async () => {
-      if (working.current) return;
+    const delay = retry ? Math.min(20_000, 3_000 * retry)
+      : scheduledForLater ? Math.min(15_000, Math.max(2_000, Date.parse(job.runAt) - Date.now())) : 2_000;
+    let checking = false;
+    async function refresh() {
+      if (working.current || checking) return;
+      checking = true;
       try {
         const next = await requestReleaseJob(plan.id, code, { method: 'GET', signal: controller.signal });
         if (!controller.signal.aborted && !working.current && knownJob.current === job) applyJob(next);
       } catch (failure) {
-        if (!controller.signal.aborted && !working.current) {
+        if (!controller.signal.aborted && !working.current && knownJob.current === job) {
           setNeedsRefresh(true);
+          setRetry(current => temporary(failure) ? current + 1 : 0);
           reportFailure(failure);
         }
+      } finally {
+        checking = false;
       }
-    }, delay);
+    }
+    const timer = window.setTimeout(() => void refresh(), delay);
+    function checkOnReturn() {
+      if (!document.hidden) void refresh();
+    }
+    document.addEventListener('visibilitychange', checkOnReturn);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      document.removeEventListener('visibilitychange', checkOnReturn);
     };
-  }, [code, busy, needsRefresh, job, plan.id, scheduledForLater, applyJob, reportFailure]);
+  }, [code, busy, needsRefresh, retry, job, plan.id, scheduledForLater, applyJob, reportFailure]);
+
+  useEffect(() => {
+    if (review && !reviewDialog.current?.open) reviewDialog.current?.showModal();
+  }, [review]);
 
   async function checkStatus(accessCode: string, request: 'unlock' | 'refresh') {
     if (working.current) return;
     working.current = true;
-    setActivity(request);
+    setRequest({ activity: request, startedAt: Date.now() });
     setError(null);
     try {
       applyJob(await requestReleaseJob(plan.id, accessCode, { method: 'GET' }));
@@ -95,9 +125,10 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
     } catch (failure) {
       reportFailure(failure);
       setNeedsRefresh(true);
+      setRetry(request === 'refresh' && temporary(failure) ? 1 : 0);
     } finally {
       working.current = false;
-      setActivity(null);
+      setRequest(null);
     }
   }
 
@@ -107,30 +138,30 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
   }
 
   async function start(mode: ReleaseMode) {
-    if (working.current || !commit || (mode === 'scheduled' ? !canSchedule : !canRelease)) return;
+    reviewDialog.current?.close();
+    if (working.current || !commit || !isAutomatedStrategy(plan.strategy) ||
+        (mode === 'scheduled' ? !canSchedule : !canRelease)) return;
     const planned = plan.plannedTime?.instant;
-    const when = mode === 'scheduled' && planned ? ' am ' + formatReleaseInstant(planned, zone) : ' jetzt';
-    const replace = mode === 'now' && scheduledForLater ? ' Der vorgemerkte Termin wird dadurch ersetzt.' : '';
-    if (!window.confirm(plan.gitTag + when + ' per Big Bang für 100 % des Traffics veröffentlichen?' + replace)) return;
     const saveError = onPendingChange(plan.id, true, plan);
     if (saveError) {
       setError(saveError);
       return;
     }
     working.current = true;
-    setActivity(mode === 'now' ? 'start' : 'schedule');
+    setRequest({ activity: mode === 'now' ? 'start' : 'schedule', startedAt: Date.now() });
     setError(null);
     try {
       applyJob(await requestReleaseJob(plan.id, code, { method: 'POST', release: {
         id: crypto.randomUUID(), mode, tag: plan.gitTag, commit, scheduledAt: mode === 'scheduled' ? planned : undefined,
-        strategy: 'big-bang', checklist: plan.checklist,
+        strategy: plan.strategy, checklist: plan.checklist,
       } }));
     } catch (failure) {
       setNeedsRefresh(true);
+      setRetry(temporary(failure) ? 1 : 0);
       reportFailure(failure);
     } finally {
       working.current = false;
-      setActivity(null);
+      setRequest(null);
     }
   }
 
@@ -140,57 +171,32 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
       'Hast du in GitHub Actions geprüft, dass für diese Anfrage kein Lauf gestartet wurde? Danach kann ein neuer Start angefordert werden.',
     )) return;
     working.current = true;
-    setActivity(method === 'DELETE' ? 'cancel' : 'close');
+    setRequest({ activity: method === 'DELETE' ? 'cancel' : 'close', startedAt: Date.now() });
     setError(null);
     try {
       applyJob(await requestReleaseJob(plan.id, code, { method, requestId: job.id }));
     } catch (failure) {
       setNeedsRefresh(true);
+      setRetry(temporary(failure) ? 1 : 0);
       reportFailure(failure);
     } finally {
       working.current = false;
-      setActivity(null);
+      setRequest(null);
     }
   }
 
   return (
     <section className="panel details-panel release-controls" aria-labelledby="publication-heading">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="publication-heading">Veröffentlichung</h2>
-        <Badge>{strategyLabels[plan.strategy]}</Badge>
+      <div className="release-heading">
+        <div>
+          <h2 id="publication-heading">Veröffentlichung</h2>
+          <p>{strategyDetails[plan.strategy].title}</p>
+        </div>
+        <Badge>{plan.strategy === 'blue-green' ? 'Blue-Green per Vorschau' : strategyLabels[plan.strategy]}</Badge>
       </div>
-      <ReleaseProgress job={job} activity={activity} error={error} zone={zone}
-        unlocked={Boolean(code)} ready={readyToDeploy} liveConfirmed={liveConfirmed}>
-        {Boolean(code && (active || waitingForStatus)) && <>
-          {scheduledForLater && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
-            onClick={() => void changeJob('DELETE')}>Termin absagen</button>}
-          <button className="button button-secondary" type="button" disabled={busy} onClick={() => void checkStatus(code, 'refresh')}>
-            Veröffentlichung prüfen
-          </button>
-          {job?.state === 'unconfirmed' && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
-            onClick={() => void changeJob('PATCH')}>Unbestätigten Start abschließen</button>}
-        </>}
-      </ReleaseProgress>
-      <div className="release-actions">
-        <button className={'button ' + (job?.state === 'succeeded' ? 'button-secondary' : 'button-primary')}
-          type="button" disabled={!canRelease} onClick={() => void start('now')}>
-          Jetzt veröffentlichen
-        </button>
-        <button className="button button-secondary" type="button" disabled={!canSchedule} onClick={() => void start('scheduled')}>
-          Zum Termin veröffentlichen
-        </button>
-        <ExternalLink href={releaseWorkflowUrl} className="button button-secondary">Manuell in GitHub öffnen</ExternalLink>
-      </div>
-      {!automated && !plan.releasePending && <p className="section-description">
-        {demoProject
-          ? 'Wähle unter Bearbeiten die Strategie Big Bang, um aus ReleaseFlow zu veröffentlichen.'
-          : 'Für eine Veröffentlichung aus ReleaseFlow wähle unter Bearbeiten das Projekt ' + defaultProjectName + ' und die Strategie Big Bang.'}
-      </p>}
-      {plan.strategy === 'rolling' && <p className="section-description">Rolling ist als Simulation vorgesehen.</p>}
-      {plan.strategy === 'blue-green' && <p className="section-description">Blue-Green ist als Konzept vorgesehen.</p>}
-      {(automated || plan.releasePending) && (
-        <>
-          {service.kind === 'loading' && <p className="section-description" role="status">Veröffentlichungsdienst wird geprüft …</p>}
+      <p className="section-description release-strategy-detail">{strategyDetails[plan.strategy].detail}</p>
+      <div className="release-start-controls">
+        {(automated || plan.releasePending) && <>
           {service.kind === 'error' && <p className="section-description" role="status">{service.message}</p>}
           {service.kind === 'ready' && !service.data &&
             <p className="section-description" role="status">
@@ -203,15 +209,60 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
               <input id="release-access-key" type="password" autoComplete="off" minLength={24} maxLength={128}
                 value={enteredCode} onChange={event => setEnteredCode(event.target.value)} required />
             </div>
-            <button type="submit" className="button button-secondary" disabled={busy}>Freischalten</button>
+            <button type="submit" className="button button-primary" disabled={busy}>
+              {activity === 'unlock' ? 'Code wird geprüft …' : 'Freischalten'}
+            </button>
           </form>}
-          {available && automated && !active && actionHint && <p className="section-description">{actionHint}</p>}
           {plan.releasePending && <p className="section-description">
-            {waitingForStatus ? 'Rufe den Status ab, bevor du den Plan änderst.'
+            {waitingForStatus ? (code ? 'Rufe den Status ab, bevor du den Plan änderst.'
+              : 'Schalte den Zugriff frei, um den laufenden Auftrag zu sehen.')
               : 'Der Plan kann nach Abschluss oder Absage der Veröffentlichung wieder bearbeitet werden.'}
           </p>}
-        </>
-      )}
+        </>}
+        {!active && actionHint && (available || !automated) && <p className="section-description">{actionHint}</p>}
+        {automated && (Boolean(code) || !available) && (!active || scheduledForLater) && (
+          <div className="release-actions">
+            <button className={'button ' + (job?.state === 'succeeded' ? 'button-secondary' : 'button-primary')}
+              type="button" disabled={!canRelease} onClick={() => setReview('now')}>
+              Jetzt veröffentlichen
+            </button>
+            {!scheduledForLater && <button className="button button-secondary" type="button" disabled={!canSchedule}
+              onClick={() => setReview('scheduled')}>Zum Termin veröffentlichen</button>}
+          </div>
+        )}
+      </div>
+      {(automated || job || plan.releasePending || liveConfirmed) &&
+      <ReleaseProgress strategy={plan.strategy} job={job} activity={activity} error={error} zone={zone}
+        unlocked={Boolean(code)} ready={readyToDeploy && !waitingForStatus && available} liveConfirmed={liveConfirmed}
+        lastChecked={lastChecked} retrying={retry > 0} refreshRequired={needsRefresh} loading={service.kind === 'loading' && automated}
+        activityStartedAt={request?.startedAt}>
+        {Boolean(code && (active || waitingForStatus)) && <>
+          {scheduledForLater && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
+            onClick={() => void changeJob('DELETE')}>Termin absagen</button>}
+          <button className="button button-secondary" type="button" disabled={busy} onClick={() => void checkStatus(code, 'refresh')}>
+            Release-Status prüfen
+          </button>
+          {job?.state === 'unconfirmed' && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
+            onClick={() => void changeJob('PATCH')}>Unbestätigten Start abschließen</button>}
+        </>}
+      </ReleaseProgress>}
+      <ExternalLink href={releaseWorkflowUrl}>Release-Workflow in GitHub öffnen</ExternalLink>
+      <dialog ref={reviewDialog} className="release-confirmation" onClose={() => setReview(null)} aria-labelledby="confirm-release">
+        {review && <div>
+          <h3 id="confirm-release">{review === 'now' ? 'Veröffentlichung starten?' : 'Automatischen Start bestätigen?'}</h3>
+          <p><strong>{plan.gitTag} · {strategyLabels[plan.strategy]}</strong></p>
+          <p>{review === 'scheduled' && plan.plannedTime
+            ? 'ReleaseFlow startet am ' + formatReleaseInstant(plan.plannedTime.instant, zone) + '.'
+            : strategyDetails[plan.strategy].detail}</p>
+          {review === 'now' && scheduledForLater && <p>Der sofortige Start ersetzt den gespeicherten Termin.</p>}
+          <div className="release-actions">
+            <form method="dialog"><button className="button button-secondary" autoFocus>Zurück</button></form>
+            <button className="button button-primary" type="button" onClick={() => void start(review)}>
+              {review === 'now' ? 'Start bestätigen' : 'Termin bestätigen'}
+            </button>
+          </div>
+        </div>}
+      </dialog>
     </section>
   );
 }

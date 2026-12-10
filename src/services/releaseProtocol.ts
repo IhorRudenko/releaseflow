@@ -1,7 +1,13 @@
 import type { ReleaseChecklist } from '../features/releases/releasePlan';
 
 export type ReleaseMode = 'scheduled' | 'now';
-export type ReleasePhase = 'queued' | 'preparing' | 'deploying' | 'verifying';
+export type AutomatedStrategy = 'big-bang' | 'canary' | 'blue-green';
+export type ReleasePhase = 'queued' | 'preparing' | 'preview' | 'canary' | 'deploying' | 'verifying' | 'rollback';
+export type ReleaseTraffic = { previous: number; candidate: number; holdUntil?: string };
+
+export function isAutomatedStrategy(value: unknown): value is AutomatedStrategy {
+  return value === 'big-bang' || value === 'canary' || value === 'blue-green';
+}
 export type ReleaseJobState =
   | 'scheduled'
   | 'dispatching'
@@ -18,7 +24,11 @@ export type ReleaseJob = {
   mode: ReleaseMode;
   runAt: string;
   state: ReleaseJobState;
+  strategy?: AutomatedStrategy;
   phase?: ReleasePhase;
+  phaseStartedAt?: string;
+  checkedAt?: string;
+  traffic?: ReleaseTraffic;
   runId?: number;
   startedAt?: string;
   message?: string;
@@ -31,7 +41,7 @@ export type ReleaseRequest = {
   commit: string;
   mode: ReleaseMode;
   scheduledAt?: string;
-  strategy: 'big-bang';
+  strategy: AutomatedStrategy;
   checklist: ReleaseChecklist;
 };
 

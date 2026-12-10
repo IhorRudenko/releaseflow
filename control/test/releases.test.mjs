@@ -21,7 +21,7 @@ async function github(request) {
   if (url.pathname === api + '/workflows/release.yml/dispatches' && request.method === 'POST') {
     const body = await request.json();
     const id = runs.size + 1;
-    const title = body.inputs.tag + ' (deploy-big-bang) · ' + body.inputs.request_id;
+    const title = body.inputs.tag + ' (' + body.inputs.action + ') · ' + body.inputs.request_id;
     dispatches.push({ body, at: Date.now() });
     runs.set(id, { id, display_title: title });
     if (body.inputs.tag === 'v1.2.3') return new Response(null, { status: 503 });
@@ -107,6 +107,7 @@ test('allows the production dashboard by default and rejects unauthorized or inv
   const unauthorized = await worker.dispatchFetch(endpoint(planId), { headers: { Origin: origin } });
   assert.equal(unauthorized.status, 401);
   assert.equal((await submit(planId, release('now', { checklist: { ...checklist, approved: false } }))).status, 400);
+  assert.equal((await submit(planId, release('now', { strategy: 'rolling' }))).status, 400);
   assert.equal((await submit(planId, release('scheduled', { scheduledAt: new Date(Date.now() - 1_000).toISOString() }))).status, 409);
   assert.equal(await job(planId), null);
 });
@@ -191,4 +192,50 @@ test('reports successive GitHub steps and identifies the step that failed', { ti
   const failed = await until(() => job(planId), current => current.state === 'failed');
   assert.equal(failed.phase, 'verifying');
   assert.match(failed.message, /Aktive Version prüfen/);
+});
+
+test('preserves the request ID when reconciling a Canary dispatch', { timeout: 28_000 }, async () => {
+  const planId = randomUUID();
+  const input = release('now', { strategy: 'canary', tag: 'v1.2.3' });
+  assert.equal((await submit(planId, input)).status, 202);
+  const acknowledged = await until(() => job(planId), current => current.state === 'running', 24_000);
+  assert.equal(acknowledged.strategy, 'canary');
+  assert.equal(seen(input.id).length, 1);
+  assert.equal(seen(input.id)[0].body.inputs.action, 'deploy-canary');
+});
+
+test('describes the real Canary timer, promotion and Blue-Green preview', { timeout: 25_000 }, async () => {
+  const canaryId = randomUUID();
+  const blueGreenId = randomUUID();
+  const canary = release('now', { strategy: 'canary' });
+  const blueGreen = release('now', { strategy: 'blue-green' });
+  await Promise.all([submit(canaryId, canary), submit(blueGreenId, blueGreen)].map(async response =>
+    assert.equal((await response).status, 202)));
+  const [canaryJob, blueGreenJob] = await Promise.all([canaryId, blueGreenId].map(id =>
+    until(() => job(id), current => current.state === 'running')));
+  const canaryRun = runs.get(canaryJob.runId);
+  const previewRun = runs.get(blueGreenJob.runId);
+  const started = new Date().toISOString();
+  canaryRun.status = previewRun.status = 'in_progress';
+  canaryRun.steps = [
+    { name: 'Canary-Traffic aufteilen', status: 'completed', conclusion: 'success' },
+    { name: 'Canary mit 10 % prüfen', status: 'in_progress', started_at: started },
+  ];
+  previewRun.steps = [{ name: 'Vorschau der neuen Version prüfen', status: 'in_progress' }];
+  const [limited, preview] = await Promise.all([
+    until(() => job(canaryId), current => current.phase === 'canary'),
+    until(() => job(blueGreenId), current => current.phase === 'preview'),
+  ]);
+  assert.deepEqual(limited.traffic, {
+    previous: 90, candidate: 10, holdUntil: new Date(Date.parse(started) + 30_000).toISOString(),
+  });
+  assert.equal(limited.phaseStartedAt, started);
+  assert.ok(limited.checkedAt);
+  assert.equal(preview.strategy, 'blue-green');
+  assert.equal(preview.traffic, undefined);
+  assert.equal(seen(blueGreen.id)[0].body.inputs.action, 'deploy-blue-green');
+
+  canaryRun.steps.push({ name: 'Neue Version für alle aktivieren', status: 'in_progress' });
+  const switching = await until(() => job(canaryId), current => current.phase === 'deploying');
+  assert.equal(switching.traffic, undefined);
 });
