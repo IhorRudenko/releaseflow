@@ -3,3 +3,4 @@
 | Datum | Werkzeug | Einsatz | Kernprompt | Eigener Beitrag |
 |---|---|---|---|---|
 | 10.12.2026 | ChatGPT Codex | Masterplan geprüft, Demo-Worker und React-Grundgerüst erstellt und lokal geprüft | „Давай все робити відповідно до цього плану. Уточни, що тобі незрозуміло, з чого ми будемо починати.“ | Masterplan als Grundlage vorgegeben, öffentliche GitHub-Repositories und Deutsch als Oberflächensprache festgelegt. |
+| 10.12.2026 | ChatGPT Codex | CI und manuelle GitHub-Actions-Releases eingerichtet, das Hochladen ohne Aktivierung und das Big-Bang-Deployment geprüft | „alles gut. weiter“ nach der Bestätigung von Phase 1 | Cloudflare-Konto eingerichtet, Wrangler-Zugriff bestätigt, automatische Git-Deployments getrennt und den API-Token als GitHub-Secret hinterlegt. |
