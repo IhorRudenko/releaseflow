@@ -1,5 +1,8 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { HashRouter } from 'react-router';
+import { App } from './app/App';
+import './styles.css';
 
 const rootElement = document.getElementById('root');
 
@@ -9,8 +12,8 @@ if (rootElement === null) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <main>
-      <h1>ReleaseFlow</h1>
-    </main>
+    <HashRouter>
+      <App />
+    </HashRouter>
   </StrictMode>,
 );
