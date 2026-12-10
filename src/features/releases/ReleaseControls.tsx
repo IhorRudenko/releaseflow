@@ -1,44 +1,33 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge, ExternalLink } from '../../components/ReleaseWidgets';
-import { releaseWorkflowUrl, repositoryUrl } from '../../services/github';
+import { releaseWorkflowUrl } from '../../services/github';
 import { fetchReleaseControl, ReleaseControlError, requestReleaseJob } from '../../services/releaseControl';
-import { blocksPlanChanges, type ReleaseJob, type ReleaseJobState, type ReleaseMode } from '../../services/releaseProtocol';
+import { blocksPlanChanges, type ReleaseJob, type ReleaseMode } from '../../services/releaseProtocol';
 import { useRequest } from '../../services/useRequest';
+import { ReleaseProgress, type ReleaseActivity } from './ReleaseProgress';
 import { defaultProjectName, formatReleaseInstant, strategyLabels, type ReleasePlan } from './releasePlan';
-
-const stateLabels: Record<ReleaseJobState, string> = {
-  scheduled: 'Termin vorgemerkt',
-  dispatching: 'GitHub-Start wird geprüft',
-  running: 'GitHub Actions läuft',
-  succeeded: 'Veröffentlicht',
-  failed: 'Fehlgeschlagen',
-  cancelled: 'Abgesagt',
-  unconfirmed: 'Start unbestätigt',
-};
-
-const stateTones = {
-  scheduled: 'active', dispatching: 'active', running: 'active', succeeded: 'good',
-  failed: 'bad', cancelled: 'neutral', unconfirmed: 'warning',
-} as const;
 
 export type PendingChange = (id: string, pending: boolean, activation?: ReleasePlan) => string | null;
 
-export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingChange }: {
+export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingChange, onPublished, liveConfirmed }: {
   plan: ReleasePlan;
   commit: string | null;
   tagLoading: boolean;
   revision: number;
   onPendingChange: PendingChange;
+  onPublished: () => void;
+  liveConfirmed: boolean;
 }) {
   const service = useRequest(fetchReleaseControl, revision);
   const [enteredCode, setEnteredCode] = useState('');
   const [code, setCode] = useState('');
   const [job, setJob] = useState<ReleaseJob | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<ReleaseActivity | null>(null);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const working = useRef(false);
   const knownJob = useRef<ReleaseJob | null>(null);
+  const busy = activity !== null;
   const scheduledForLater = job?.state === 'scheduled' && job.mode === 'scheduled';
   const available = service.kind === 'ready' && service.data;
   const demoProject = plan.projectName === defaultProjectName;
@@ -51,13 +40,20 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
   const canSchedule = allowed && !active && futureTime;
   const canRelease = allowed && (!active || scheduledForLater);
   const zone = plan.plannedTime?.timeZone;
+  const actionHint = plan.planStatus === 'archived' ? 'Dieser Release-Plan ist archiviert.'
+    : plan.planStatus !== 'ready' ? 'Vervollständige zuerst die Release-Checkliste.'
+      : !commit ? (tagLoading ? 'Git-Tag wird geprüft …' : 'Für den Start muss der Git-Tag im Demo-Repository verfügbar sein.')
+        : code && !futureTime ? 'Für eine Veröffentlichung zum Termin speichere ein zukünftiges Datum mit Uhrzeit.'
+          : null;
 
   const applyJob = useCallback((next: ReleaseJob | null) => {
+    const previous = knownJob.current;
     knownJob.current = next;
     setJob(next);
     setNeedsRefresh(false);
     setError(onPendingChange(plan.id, next !== null && blocksPlanChanges(next)));
-  }, [plan.id, onPendingChange]);
+    if (next?.state === 'succeeded' && (previous?.id !== next.id || previous.state !== 'succeeded')) onPublished();
+  }, [plan.id, onPendingChange, onPublished]);
 
   const reportFailure = useCallback((failure: unknown) => {
     if (failure instanceof ReleaseControlError && failure.status === 401) setCode('');
@@ -68,7 +64,7 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
     if (!code || busy || needsRefresh || !job ||
         job.state === 'unconfirmed' || !blocksPlanChanges(job)) return;
     const controller = new AbortController();
-    const delay = scheduledForLater ? Math.min(60_000, Math.max(12_000, Date.parse(job.runAt) - Date.now())) : 12_000;
+    const delay = scheduledForLater ? Math.min(60_000, Math.max(4_000, Date.parse(job.runAt) - Date.now())) : 4_000;
     const timer = window.setTimeout(async () => {
       if (working.current) return;
       try {
@@ -87,10 +83,10 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
     };
   }, [code, busy, needsRefresh, job, plan.id, scheduledForLater, applyJob, reportFailure]);
 
-  async function checkStatus(accessCode: string) {
+  async function checkStatus(accessCode: string, request: 'unlock' | 'refresh') {
     if (working.current) return;
     working.current = true;
-    setBusy(true);
+    setActivity(request);
     setError(null);
     try {
       applyJob(await requestReleaseJob(plan.id, accessCode, { method: 'GET' }));
@@ -101,13 +97,13 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
       setNeedsRefresh(true);
     } finally {
       working.current = false;
-      setBusy(false);
+      setActivity(null);
     }
   }
 
   function unlock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void checkStatus(enteredCode.trim());
+    void checkStatus(enteredCode.trim(), 'unlock');
   }
 
   async function start(mode: ReleaseMode) {
@@ -122,7 +118,7 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
       return;
     }
     working.current = true;
-    setBusy(true);
+    setActivity(mode === 'now' ? 'start' : 'schedule');
     setError(null);
     try {
       applyJob(await requestReleaseJob(plan.id, code, { method: 'POST', release: {
@@ -134,7 +130,7 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
       reportFailure(failure);
     } finally {
       working.current = false;
-      setBusy(false);
+      setActivity(null);
     }
   }
 
@@ -144,7 +140,7 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
       'Hast du in GitHub Actions geprüft, dass für diese Anfrage kein Lauf gestartet wurde? Danach kann ein neuer Start angefordert werden.',
     )) return;
     working.current = true;
-    setBusy(true);
+    setActivity(method === 'DELETE' ? 'cancel' : 'close');
     setError(null);
     try {
       applyJob(await requestReleaseJob(plan.id, code, { method, requestId: job.id }));
@@ -153,7 +149,7 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
       reportFailure(failure);
     } finally {
       working.current = false;
-      setBusy(false);
+      setActivity(null);
     }
   }
 
@@ -161,12 +157,23 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
     <section className="panel details-panel release-controls" aria-labelledby="publication-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="publication-heading">Veröffentlichung</h2>
-        {job && <span role="status"><Badge tone={stateTones[job.state]}>
-          {job.state === 'scheduled' && job.mode === 'now' ? 'Start vorgemerkt' : stateLabels[job.state]}
-        </Badge></span>}
+        <Badge>{strategyLabels[plan.strategy]}</Badge>
       </div>
+      <ReleaseProgress job={job} activity={activity} error={error} zone={zone}
+        unlocked={Boolean(code)} ready={readyToDeploy} liveConfirmed={liveConfirmed}>
+        {Boolean(code && (active || waitingForStatus)) && <>
+          {scheduledForLater && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
+            onClick={() => void changeJob('DELETE')}>Termin absagen</button>}
+          <button className="button button-secondary" type="button" disabled={busy} onClick={() => void checkStatus(code, 'refresh')}>
+            Veröffentlichung prüfen
+          </button>
+          {job?.state === 'unconfirmed' && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
+            onClick={() => void changeJob('PATCH')}>Unbestätigten Start abschließen</button>}
+        </>}
+      </ReleaseProgress>
       <div className="release-actions">
-        <button className="button button-primary" type="button" disabled={!canRelease} onClick={() => void start('now')}>
+        <button className={'button ' + (job?.state === 'succeeded' ? 'button-secondary' : 'button-primary')}
+          type="button" disabled={!canRelease} onClick={() => void start('now')}>
           Jetzt veröffentlichen
         </button>
         <button className="button button-secondary" type="button" disabled={!canSchedule} onClick={() => void start('scheduled')}>
@@ -174,14 +181,6 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
         </button>
         <ExternalLink href={releaseWorkflowUrl} className="button button-secondary">Manuell in GitHub öffnen</ExternalLink>
       </div>
-      <dl className="fact-list">
-        <div><dt>Strategie</dt><dd>{strategyLabels[plan.strategy]}</dd></div>
-        {job && <div><dt>{job.mode === 'scheduled' ? 'Geplanter Start' : 'Angeforderter Start'}</dt>
-          <dd><time dateTime={job.runAt}>{formatReleaseInstant(job.runAt, job.mode === 'scheduled' ? zone : undefined)}</time></dd>
-        </div>}
-      </dl>
-      {job?.message && <p className="section-description" role="status">{job.message}</p>}
-      {job?.runId && <ExternalLink href={repositoryUrl + '/actions/runs/' + job.runId}>GitHub-Lauf öffnen</ExternalLink>}
       {!automated && !plan.releasePending && <p className="section-description">
         {demoProject
           ? 'Wähle unter Bearbeiten die Strategie Big Bang, um aus ReleaseFlow zu veröffentlichen.'
@@ -206,32 +205,11 @@ export function ReleaseControls({ plan, commit, tagLoading, revision, onPendingC
             </div>
             <button type="submit" className="button button-secondary" disabled={busy}>Freischalten</button>
           </form>}
-          {available && automated && !active && (
-            <p className="section-description">
-              {plan.planStatus === 'archived' ? 'Dieser Release-Plan ist archiviert.'
-                : plan.planStatus !== 'ready' ? 'Vervollständige zuerst die Release-Checkliste.'
-                : !commit ? (tagLoading ? 'Git-Tag wird geprüft …' : 'Für den Start muss der Git-Tag im Demo-Repository verfügbar sein.')
-                  : !code ? 'Gib den Freigabe-Code ein und wähle Freischalten.'
-                  : !futureTime
-                    ? 'Für einen Termin speichere ein zukünftiges Datum mit Uhrzeit. Der sofortige Start ist unabhängig vom Termin.'
-                    : 'Zum Termin startet GitHub Actions. Anschließend laufen Tests und Deployment.'}
-            </p>
-          )}
+          {available && automated && !active && actionHint && <p className="section-description">{actionHint}</p>}
           {plan.releasePending && <p className="section-description">
             {waitingForStatus ? 'Rufe den Status ab, bevor du den Plan änderst.'
               : 'Der Plan kann nach Abschluss oder Absage der Veröffentlichung wieder bearbeitet werden.'}
           </p>}
-          {code && (active || waitingForStatus) && <div className="release-actions">
-            {scheduledForLater && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
-              onClick={() => void changeJob('DELETE')}>Termin absagen</button>}
-            <button className="button button-secondary" type="button" disabled={busy} onClick={() => void checkStatus(code)}>
-              Veröffentlichung prüfen
-            </button>
-            {job?.state === 'unconfirmed' && <button className="button button-secondary" type="button" disabled={busy || waitingForStatus}
-              onClick={() => void changeJob('PATCH')}>Unbestätigten Start abschließen</button>}
-          </div>}
-          {busy && <p className="section-description" role="status">Anfrage läuft …</p>}
-          {error && <p className="field-error" role="alert">{error}</p>}
         </>
       )}
     </section>

@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { checklistItems, isReleaseTag } from '../../src/features/releases/releasePlan.ts';
 import type { ReleaseJob, ReleaseJobState, ReleaseRequest } from '../../src/services/releaseProtocol.ts';
-import { DispatchRejected, dispatchRelease, fetchRunResult, findReleaseRun } from './githubDispatch.ts';
+import { DispatchRejected, dispatchRelease, fetchRunProgress, findReleaseRun } from './githubDispatch.ts';
 
 type Env = {
   DASHBOARD_ORIGIN?: string;
@@ -15,6 +15,7 @@ const pathPattern = /^\/v1\/releases\/([^/]+)$/;
 const defaultDashboardOrigin = 'https://ihorrudenko.github.io';
 const accessKey = /^[\x21-\x7e]{24,128}$/;
 const sha = /^[0-9a-f]{40}$/;
+const progressInterval = 5_000;
 const checkAfter = 20_000;
 const confirmWithin = 150_000;
 const jobKey = 'release';
@@ -113,6 +114,7 @@ async function readRelease(request: Request): Promise<ReleaseRequest | null> {
 
 function runningCheckDelay(job: ReleaseJob) {
   const elapsed = Date.now() - Date.parse(job.startedAt ?? job.updatedAt);
+  if (elapsed < 120_000) return progressInterval;
   if (elapsed < 600_000) return checkAfter;
   return elapsed < 3_600_000 ? 60_000 : 300_000;
 }
@@ -183,7 +185,7 @@ export class ReleaseCoordinator extends DurableObject<Env> {
     }
     const runId = await findReleaseRun(this.env.GITHUB_DISPATCH_TOKEN!, current);
     if (runId) {
-      await this.transition(current, 'running', { runId, message: undefined }, checkAfter);
+      await this.transition(current, 'running', { runId, message: undefined }, progressInterval);
       return problem('Ein passender GitHub-Lauf wurde gefunden. Aktualisiere den Status.', 409);
     }
     const job = await this.transition(current, 'failed', { message: 'Der unbestätigte Start wurde manuell abgeschlossen.' });
@@ -191,10 +193,10 @@ export class ReleaseCoordinator extends DurableObject<Env> {
   }
 
   private async transition(from: ReleaseJob, state: ReleaseJobState,
-    changes: Partial<Pick<ReleaseJob, 'runId' | 'startedAt' | 'message'>> = {}, delay?: number) {
+    changes: Partial<Pick<ReleaseJob, 'runId' | 'startedAt' | 'phase' | 'message'>> = {}, delay?: number) {
     return this.ctx.storage.transaction(async storage => {
       const current = await storage.get<ReleaseJob>(jobKey);
-      if (current?.id !== from.id || current.state !== from.state) return null;
+      if (current?.id !== from.id || current.state !== from.state || current.updatedAt !== from.updatedAt) return null;
       const job = { ...current, ...changes, state, updatedAt: new Date().toISOString() };
       await storage.put(jobKey, job);
       if (delay === undefined) await storage.deleteAlarm();
@@ -205,7 +207,7 @@ export class ReleaseCoordinator extends DurableObject<Env> {
 
   private async reconcileUnconfirmed(job: ReleaseJob) {
     const runId = await findReleaseRun(this.env.GITHUB_DISPATCH_TOKEN!, job);
-    if (runId) await this.transition(job, 'running', { runId, message: undefined }, checkAfter);
+    if (runId) await this.transition(job, 'running', { runId, message: undefined }, progressInterval);
   }
 
   async alarm() {
@@ -241,7 +243,7 @@ export class ReleaseCoordinator extends DurableObject<Env> {
     if (send) {
       try {
         const runId = await dispatchRelease(token, job);
-        await this.transition(job, 'running', { runId }, checkAfter);
+        await this.transition(job, 'running', { runId }, progressInterval);
       } catch (error) {
         if (error instanceof DispatchRejected) {
           await this.transition(job, 'failed', { message: error.message });
@@ -252,15 +254,21 @@ export class ReleaseCoordinator extends DurableObject<Env> {
     }
     if (job.state === 'dispatching') {
       const runId = await findReleaseRun(token, job).catch(() => null);
-      if (runId) await this.transition(job, 'running', { runId }, checkAfter);
+      if (runId) await this.transition(job, 'running', { runId }, progressInterval);
       else if (Date.now() - Date.parse(job.startedAt!) >= confirmWithin) {
         await this.transition(job, 'unconfirmed', { message: 'Der Start konnte bei GitHub noch nicht bestätigt werden.' });
       }
       return;
     }
     if (job.runId) {
-      const result = await fetchRunResult(token, job.runId).catch(() => null);
-      if (result) await this.transition(job, result);
+      const progress = await fetchRunProgress(token, job.runId).catch(() => null);
+      if (!progress) return;
+      const phase = progress.phase ?? job.phase;
+      if (progress.state === 'running') {
+        if (phase !== job.phase) await this.transition(job, 'running', { phase }, runningCheckDelay(job));
+        return;
+      }
+      await this.transition(job, progress.state, { phase, message: progress.message });
     }
   }
 }

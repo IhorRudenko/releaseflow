@@ -51,17 +51,18 @@ type ReleaseRouteProps = {
   onChecklistChange: (id: string, key: ChecklistKey, checked: boolean) => string | null;
   onDelete: (id: string) => string | null;
   onPendingChange: PendingChange;
+  onPublished: () => void;
   edit?: boolean;
 };
 
-function ReleaseRoute({ plans, onSave, worker, revision, onChecklistChange, onDelete, onPendingChange, edit }: ReleaseRouteProps) {
+function ReleaseRoute({ plans, onSave, worker, revision, onChecklistChange, onDelete, onPendingChange, onPublished, edit }: ReleaseRouteProps) {
   const { id } = useParams();
   const plan = plans.find(item => item.id === id);
   if (!plan) return <MissingPage />;
   if (edit && plan.releasePending) return <Navigate to={'/releases/' + encodeURIComponent(plan.id)} replace />;
   if (edit) return <ReleaseForm key={plan.id} plan={plan} onSave={onSave} />;
   return <ReleaseDetails key={plan.id + plan.gitTag} plan={plan} worker={worker} revision={revision}
-    onChecklistChange={onChecklistChange} onDelete={onDelete} onPendingChange={onPendingChange} />;
+    onChecklistChange={onChecklistChange} onDelete={onDelete} onPendingChange={onPendingChange} onPublished={onPublished} />;
 }
 
 function SkipLink({ content }: { content: RefObject<HTMLElement | null> }) {
@@ -78,6 +79,7 @@ export function App() {
   const { pathname } = useLocation();
   const content = useRef<HTMLElement>(null);
   const checking = worker.kind === 'loading' || ci.kind === 'loading';
+  const refreshSources = useCallback(() => setRevision(current => current + 1), []);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -133,7 +135,7 @@ export function App() {
 
   const releaseRouteProps = {
     plans, onSave: savePlan, worker, revision, onChecklistChange: changeChecklist, onDelete: deletePlan,
-    onPendingChange: changePending,
+    onPendingChange: changePending, onPublished: refreshSources,
   };
 
   return (
@@ -144,7 +146,7 @@ export function App() {
         <header className="topbar">
           <ExternalLink href={repositoryUrl} className="project-link"><span className="project-dot" aria-hidden="true" /> releaseflow-demo</ExternalLink>
           <button className="button button-secondary refresh-button" type="button" disabled={checking}
-            onClick={() => setRevision(current => current + 1)}>
+            onClick={refreshSources}>
             <span aria-hidden="true">↻</span> {checking ? 'Status wird geprüft' : 'Status aktualisieren'}
           </button>
         </header>

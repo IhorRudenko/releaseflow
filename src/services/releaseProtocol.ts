@@ -1,6 +1,7 @@
 import type { ReleaseChecklist } from '../features/releases/releasePlan';
 
 export type ReleaseMode = 'scheduled' | 'now';
+export type ReleasePhase = 'queued' | 'preparing' | 'deploying' | 'verifying';
 export type ReleaseJobState =
   | 'scheduled'
   | 'dispatching'
@@ -17,6 +18,7 @@ export type ReleaseJob = {
   mode: ReleaseMode;
   runAt: string;
   state: ReleaseJobState;
+  phase?: ReleasePhase;
   runId?: number;
   startedAt?: string;
   message?: string;

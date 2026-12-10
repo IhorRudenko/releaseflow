@@ -30,9 +30,11 @@ async function github(request) {
   if (url.pathname === api + '/workflows/release.yml/runs') {
     return Response.json({ workflow_runs: [...runs.values()] });
   }
-  const match = url.pathname.match(/^.*\/actions\/runs\/(\d+)$/);
+  const match = url.pathname.match(/^.*\/actions\/runs\/(\d+)(\/jobs)?$/);
   const run = match && runs.get(Number(match[1]));
-  return run ? Response.json({ ...run, status: 'completed', conclusion: 'success' }) : new Response(null, { status: 404 });
+  if (!run) return new Response(null, { status: 404 });
+  if (match[2]) return Response.json({ jobs: [{ name: 'release', steps: run.steps ?? [] }] });
+  return Response.json({ status: 'completed', conclusion: 'success', ...run });
 }
 
 const worker = new Miniflare({
@@ -162,4 +164,31 @@ test('finds an accepted GitHub run after an ambiguous response without repeating
   const confirmed = await until(() => job(planId), current => current.state === 'running', 25_000);
   assert.ok(confirmed.runId > 0);
   assert.equal(seen(input.id).length, 1);
+});
+
+test('reports successive GitHub steps and identifies the step that failed', { timeout: 35_000 }, async () => {
+  const planId = randomUUID();
+  const input = release('now');
+  assert.equal((await submit(planId, input)).status, 202);
+  const started = await until(() => job(planId), current => current.state === 'running');
+  const run = runs.get(started.runId);
+  run.status = 'in_progress';
+  const deployment = 'Cloudflare-Release ausführen';
+  const verification = 'Aktive Version prüfen';
+  const runningStep = name => ({ name, status: 'in_progress', conclusion: null });
+  const phase = expected => until(() => job(planId), current => current.phase === expected);
+
+  run.steps = [runningStep('Run npm test')];
+  assert.equal((await phase('preparing')).state, 'running');
+  run.steps = [runningStep(deployment)];
+  assert.equal((await phase('deploying')).state, 'running');
+  run.steps = [runningStep(verification)];
+  assert.equal((await phase('verifying')).state, 'running');
+
+  run.status = 'completed';
+  run.conclusion = 'failure';
+  run.steps = [{ name: verification, status: 'completed', conclusion: 'failure' }];
+  const failed = await until(() => job(planId), current => current.state === 'failed');
+  assert.equal(failed.phase, 'verifying');
+  assert.match(failed.message, /Aktive Version prüfen/);
 });

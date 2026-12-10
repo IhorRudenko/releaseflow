@@ -20,13 +20,14 @@ async function fetchTagCi(tag: string, signal: AbortSignal): Promise<TagCi> {
   }
 }
 
-export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDelete, onPendingChange }: {
+export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDelete, onPendingChange, onPublished }: {
   plan: ReleasePlan;
   worker: RequestState<ObservedDeployment>;
   revision: number;
   onChecklistChange: (id: string, key: ChecklistKey, checked: boolean) => string | null;
   onDelete: (id: string) => string | null;
   onPendingChange: PendingChange;
+  onPublished: () => void;
 }) {
   const navigate = useNavigate();
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -36,6 +37,9 @@ export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDe
   const complete = completedChecks(plan.checklist);
   const openChecks = checklistItems.length - complete;
   const archive = plan.planStatus === 'archived';
+  const currentDemo = worker.kind === 'ready' ? worker.data : null;
+  const liveConfirmed = Boolean(currentDemo?.reportedVersion === plan.gitTag && currentDemo.reportedCommit &&
+    ciData?.commit?.startsWith(currentDemo.reportedCommit));
 
   function deletePlan() {
     if (!window.confirm('Release-Plan ' + plan.gitTag + ' dauerhaft löschen?')) return;
@@ -61,7 +65,7 @@ export function ReleaseDetails({ plan, worker, revision, onChecklistChange, onDe
       </div>
       {storageError && <p className="storage-notice" role="alert">{storageError}</p>}
       <ReleaseControls plan={plan} commit={ciData?.commit ?? null} tagLoading={ci.kind === 'loading'}
-        revision={revision} onPendingChange={onPendingChange} />
+        revision={revision} onPendingChange={onPendingChange} onPublished={onPublished} liveConfirmed={liveConfirmed} />
       <div className="detail-layout">
         <div className="source-stack">
           <section className="panel details-panel">

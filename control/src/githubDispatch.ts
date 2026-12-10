@@ -1,4 +1,4 @@
-import type { ReleaseJob, ReleaseJobState } from '../../src/services/releaseProtocol.ts';
+import type { ReleaseJob, ReleasePhase } from '../../src/services/releaseProtocol.ts';
 
 const gitHub = 'https://api.github.com/repos/IhorRudenko/releaseflow-demo/actions';
 const workflow = '/workflows/release.yml';
@@ -52,12 +52,49 @@ export async function findReleaseRun(token: string, job: ReleaseJob): Promise<nu
   return isRunId(run?.id) ? run.id : null;
 }
 
-export async function fetchRunResult(token: string, runId: number): Promise<ReleaseJobState | null> {
+type RunProgress = {
+  state: 'running' | 'succeeded' | 'failed' | 'cancelled';
+  phase?: ReleasePhase;
+  message?: string;
+};
+
+type GitHubStep = { name?: string; status?: string; conclusion?: string | null };
+
+async function fetchRunSteps(token: string, runId: number): Promise<GitHubStep[]> {
+  const response = await request(token, '/runs/' + runId + '/jobs?filter=latest');
+  if (!response.ok) return [];
+  const data = await response.json() as { jobs?: { name?: string; steps?: GitHubStep[] }[] } | null;
+  const job = Array.isArray(data?.jobs) ? data.jobs.find(candidate => candidate?.name === 'release') : undefined;
+  return Array.isArray(job?.steps) ? job.steps.filter(step => typeof step?.name === 'string') : [];
+}
+
+function phaseFromSteps(steps: GitHubStep[]): ReleasePhase | undefined {
+  const reached = (name: string) => steps.some(step => step.name === name &&
+    (step.status === 'in_progress' || (step.status === 'completed' && step.conclusion !== 'skipped')));
+
+  if (reached('Aktive Version prüfen')) return 'verifying';
+  if (reached('Cloudflare-Release ausführen')) return 'deploying';
+  if (steps.some(step => step.status === 'in_progress' || step.conclusion === 'success' || step.conclusion === 'failure')) {
+    return 'preparing';
+  }
+}
+
+export async function fetchRunProgress(token: string, runId: number): Promise<RunProgress | null> {
   const response = await request(token, '/runs/' + runId);
   if (!response.ok) return null;
-  const run = await response.json() as { id?: number; status?: string; conclusion?: string };
-  if (run?.id !== runId || run.status !== 'completed') return null;
-  if (run.conclusion === 'success') return 'succeeded';
-  if (run.conclusion === 'cancelled') return 'cancelled';
-  return 'failed';
+  const run = await response.json() as { id?: number; status?: string; conclusion?: string | null } | null;
+  if (run?.id !== runId || typeof run.status !== 'string') return null;
+  if (run.status === 'completed' && run.conclusion === 'success') return { state: 'succeeded' };
+  if (run.status === 'completed' && run.conclusion === 'cancelled') return { state: 'cancelled' };
+  if (run.status !== 'completed' && run.status !== 'in_progress') return { state: 'running', phase: 'queued' };
+
+  const steps = await fetchRunSteps(token, runId).catch(() => []);
+  const phase = phaseFromSteps(steps);
+  if (run.status === 'in_progress' || !run.conclusion) return { state: 'running', phase };
+  const failed = steps.find(step => step.conclusion === 'failure' || step.conclusion === 'timed_out');
+  return {
+    state: 'failed',
+    phase,
+    message: failed?.name ? 'Fehler im GitHub-Schritt „' + failed.name + '“.' : undefined,
+  };
 }
